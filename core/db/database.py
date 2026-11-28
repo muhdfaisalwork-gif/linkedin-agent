@@ -295,6 +295,25 @@ def init_db():
         )
     ''')
 
+    # External Linked Agents Registry (MCP HTTP/Stdio, A2A, Webhooks)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS linked_agents (
+            agent_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            protocol TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            auth_header TEXT DEFAULT '',
+            auth_env_var TEXT DEFAULT '',
+            allow_localhost INTEGER DEFAULT 0,
+            pinned_manifest_hash TEXT DEFAULT '',
+            capabilities_json TEXT DEFAULT '[]',
+            description TEXT DEFAULT '',
+            enabled INTEGER DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
     conn.commit()
 
     # Pre-seed defaults and user's rich Story Bank & Heuristics
@@ -490,5 +509,21 @@ def seed_initial_data(conn: sqlite3.Connection):
             "INSERT INTO master_cv (resume_json) VALUES (?)",
             (json.dumps(default_cv),)
         )
+
+    # Seed default local companion agent: GitHub SEO Agent
+    cursor.execute(
+        """
+        INSERT OR IGNORE INTO linked_agents
+        (agent_id, name, protocol, endpoint, auth_header, auth_env_var, allow_localhost, description, enabled)
+        VALUES (?, ?, ?, ?, '', '', 1, ?, 1)
+        """,
+        (
+            "github-seo-agent",
+            "GitHub SEO Agent",
+            "mcp_http",
+            "http://127.0.0.1:8500/mcp",
+            "Local standalone GitHub SEO & GEO Agent (MCP HTTP + A2A)",
+        ),
+    )
 
     conn.commit()

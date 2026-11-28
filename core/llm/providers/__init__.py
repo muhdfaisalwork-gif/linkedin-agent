@@ -5,6 +5,7 @@ from .anthropic import AnthropicProvider
 from .gemini import GeminiProvider
 from .openrouter import OpenRouterProvider
 from .custom import CustomOpenAICompatibleProvider
+from .catalog import PROVIDER_CATALOG, get_provider_preset, list_provider_catalog
 
 __all__ = [
     "BaseLLMProvider",
@@ -13,5 +14,8 @@ __all__ = [
     "AnthropicProvider",
     "GeminiProvider",
     "OpenRouterProvider",
-    "CustomOpenAICompatibleProvider"
+    "CustomOpenAICompatibleProvider",
+    "PROVIDER_CATALOG",
+    "get_provider_preset",
+    "list_provider_catalog",
 ]

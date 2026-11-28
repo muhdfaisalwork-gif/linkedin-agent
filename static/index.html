@@ -721,13 +721,93 @@ Click "Generate New 7-Day Plan" to build a customized weekly calendar balancing 
                             <span id="provider-status-badge" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">OpenRouter</span>
                         </div>
                         <select id="setting-provider" onchange="onProviderChanged()" class="w-full bg-dark-900 border border-dark-700 rounded-xl p-2.5 text-xs text-slate-200 font-semibold focus:border-blue-500 focus:outline-none">
-                            <option value="ollama">🖥️ Local Ollama (100% Free, Offline, Local GPU/CPU)</option>
-                            <option value="openrouter">🌐 OpenRouter (Auto-Router & Free Models)</option>
-                            <option value="openai">⚡ OpenAI (Direct API Key — GPT-4o, o3-mini, o1)</option>
-                            <option value="anthropic">🧠 Anthropic Claude (Direct API Key — Claude 3.7 / 3.5 Sonnet)</option>
-                            <option value="gemini">🔷 Google Gemini (Direct API Key — Gemini 2.0 Flash / 1.5 Pro)</option>
-                            <option value="custom">⚙️ Custom / Local OpenAI-Compatible Server (LM Studio, vLLM)</option>
+                            <optgroup label="Core Native Providers">
+                                <option value="ollama">🖥️ Local Ollama (100% Free, Offline, Local GPU/CPU)</option>
+                                <option value="openrouter">🌐 OpenRouter (Auto-Router & Free Models)</option>
+                                <option value="openai">⚡ OpenAI (Direct API Key — GPT-4o, o3-mini, o1)</option>
+                                <option value="anthropic">🧠 Anthropic Claude (Direct API Key — Claude 3.7 / 3.5 Sonnet)</option>
+                                <option value="gemini">🔷 Google Gemini (Direct API Key — Gemini 2.0 Flash / 1.5 Pro)</option>
+                            </optgroup>
+                            <optgroup label="Cloud OpenAI-Compatible APIs & Gateways">
+                                <option value="groq">⚡ Groq (Ultra-Fast LPU)</option>
+                                <option value="deepseek">🔎 DeepSeek (V3 / R1 API)</option>
+                                <option value="xai">𝕏 xAI (Grok API)</option>
+                                <option value="mistral">🌀 Mistral AI</option>
+                                <option value="together">🤝 Together AI</option>
+                                <option value="fireworks">🎆 Fireworks AI</option>
+                                <option value="cerebras">🧬 Cerebras Inference</option>
+                                <option value="nvidia">🟩 NVIDIA NIM</option>
+                                <option value="perplexity">🔍 Perplexity Sonar</option>
+                                <option value="sambanova">🛰️ SambaNova Cloud</option>
+                                <option value="huggingface">🤗 HuggingFace Inference Router</option>
+                                <option value="venice">🎭 Venice AI</option>
+                                <option value="omniroute">🛣️ OmniRoute Gateway (350+ Providers)</option>
+                                <option value="freellmapi">🆓 FreeLLMAPI (/v1 Router)</option>
+                                <option value="lmstudio">🖥️ LM Studio Local</option>
+                                <option value="vllm">🚀 vLLM Server</option>
+                                <option value="litellm">🔀 LiteLLM Proxy (Bedrock / Vertex / Azure)</option>
+                                <option value="custom">⚙️ Custom OpenAI-Compatible Server (/v1)</option>
+                            </optgroup>
                         </select>
+                    </div>
+
+                    <!-- Universal Preset & Failover Configuration -->
+                    <div id="panel-provider-preset" class="p-4 rounded-xl bg-dark-900/80 border border-dark-700 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-slate-200">Universal All-Provider Preset & Cross-Provider Failover (23 Providers)</span>
+                            <span id="provider-test-status" class="text-[11px] font-mono text-slate-400">Ready</span>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Preset Provider</label>
+                                <select id="setting-preset-provider" onchange="onPresetProviderSelected()" class="w-full bg-dark-800 border border-dark-700 rounded-xl p-2 text-xs text-slate-200 font-mono">
+                                    <option value="groq">groq</option>
+                                    <option value="deepseek">deepseek</option>
+                                    <option value="xai">xai</option>
+                                    <option value="mistral">mistral</option>
+                                    <option value="together">together</option>
+                                    <option value="fireworks">fireworks</option>
+                                    <option value="cerebras">cerebras</option>
+                                    <option value="nvidia">nvidia</option>
+                                    <option value="perplexity">perplexity</option>
+                                    <option value="sambanova">sambanova</option>
+                                    <option value="huggingface">huggingface</option>
+                                    <option value="venice">venice</option>
+                                    <option value="omniroute">omniroute</option>
+                                    <option value="freellmapi">freellmapi</option>
+                                    <option value="lmstudio">lmstudio</option>
+                                    <option value="vllm">vllm</option>
+                                    <option value="litellm">litellm</option>
+                                    <option value="openrouter">openrouter</option>
+                                    <option value="openai">openai</option>
+                                    <option value="anthropic">anthropic</option>
+                                    <option value="gemini">gemini</option>
+                                    <option value="ollama">ollama</option>
+                                    <option value="custom">custom</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Preset Model ID</label>
+                                <input type="text" id="setting-preset-model" placeholder="e.g. llama-3.3-70b-versatile" class="w-full bg-dark-800 border border-dark-700 rounded-xl p-2 text-xs text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Preset Base URL</label>
+                                <input type="text" id="setting-preset-url" placeholder="https://api.groq.com/openai/v1" class="w-full bg-dark-800 border border-dark-700 rounded-xl p-2 text-xs text-slate-200 font-mono">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Preset API Key (Saved to DB)</label>
+                                <input type="password" id="setting-preset-key" placeholder="Optional API key for selected preset" class="w-full bg-dark-800 border border-dark-700 rounded-xl p-2 text-xs text-slate-200 font-mono">
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                            <div class="md:col-span-2">
+                                <label class="block text-[11px] font-semibold text-slate-400 mb-1">Cross-Provider Failover Chain (comma-separated)</label>
+                                <input type="text" id="setting-fallback-providers" placeholder="e.g. groq,openrouter,ollama" class="w-full bg-dark-800 border border-dark-700 rounded-xl p-2 text-xs text-slate-200 font-mono">
+                            </div>
+                            <button type="button" onclick="testActiveProvider()" class="py-2 px-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold transition">
+                                Test Connection
+                            </button>
+                        </div>
                     </div>
 
                     <!-- Panel: Ollama -->
@@ -974,6 +1054,58 @@ Click "Generate New 7-Day Plan" to build a customized weekly calendar balancing 
                                 </div>
                                 <p class="text-[11px] text-slate-400">Run <code class="text-purple-300 font-mono text-[10px]">python scripts/install_skill.py</code> to register the native skill.</p>
                             </div>
+                        </div>
+                    </div>
+
+                    <!-- Universal External Agent Hub (Outbound & A2A Linking) -->
+                    <div class="pt-5 border-t border-dark-700 space-y-3">
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                                <i data-lucide="network" class="w-4 h-4 text-emerald-400"></i> External Agent Hub (MCP / A2A / Webhooks)
+                            </h4>
+                            <div class="flex gap-2">
+                                <button type="button" onclick="copyA2AAgentCardUrl()" class="text-[10px] bg-dark-900 hover:bg-dark-700 px-2.5 py-1 rounded text-emerald-300 border border-emerald-500/30 font-mono transition">Copy A2A Agent Card</button>
+                                <button type="button" onclick="loadLinkedAgents()" class="text-[10px] bg-dark-900 hover:bg-dark-700 px-2.5 py-1 rounded text-slate-300 border border-dark-600 transition">Refresh Agents</button>
+                            </div>
+                        </div>
+                        <p class="text-xs text-slate-400">Link any external AI agent (GitHub SEO Agent, n8n, Dify, Flowise, LangFlow, OpenClaw, Paperclip, Playwright MCP, or custom A2A/Webhook endpoints).</p>
+
+                        <div id="linked-agents-list" class="space-y-2 text-xs text-slate-400">
+                            Loading linked agents...
+                        </div>
+
+                        <div class="bg-dark-900/80 border border-dark-700 p-4 rounded-xl space-y-3 text-xs">
+                            <div class="flex items-center justify-between">
+                                <span class="font-bold text-slate-200">Link New External Agent</span>
+                                <select id="agent-link-preset" onchange="applyAgentLinkPreset()" class="bg-dark-800 border border-dark-700 rounded-lg px-2 py-1 text-[11px] text-slate-200">
+                                    <option value="">Load Directory Preset...</option>
+                                </select>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                <input type="text" id="agent-link-id" placeholder="agent-id (e.g. n8n-workflow)" class="bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200 font-mono">
+                                <input type="text" id="agent-link-name" placeholder="Display Name" class="bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200">
+                                <select id="agent-link-protocol" class="bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200 font-mono">
+                                    <option value="mcp_http">mcp_http</option>
+                                    <option value="a2a">a2a</option>
+                                    <option value="webhook_rest">webhook_rest</option>
+                                    <option value="mcp_stdio">mcp_stdio</option>
+                                </select>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
+                                <input type="text" id="agent-link-endpoint" placeholder="http://127.0.0.1:8500/mcp" class="md:col-span-2 bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200 font-mono">
+                                <input type="text" id="agent-link-auth-env" placeholder="Env var (e.g. N8N_API_KEY)" class="bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200 font-mono">
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <label class="flex items-center gap-2 text-[11px] text-slate-300">
+                                    <input type="checkbox" id="agent-link-localhost" class="rounded bg-dark-800 border-dark-600"> Allow localhost (127.0.0.1) for local self-hosted agents
+                                </label>
+                                <button type="button" onclick="registerLinkedAgent()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition">Link Agent</button>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2 border-t border-dark-800">
+                                <input type="text" id="agent-invoke-tool" placeholder="Tool/skill to test (e.g. audit_repo_seo)" class="bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200 font-mono">
+                                <input type="text" id="agent-invoke-args" placeholder='{"repo_dir": "."}' class="md:col-span-2 bg-dark-800 border border-dark-700 rounded-lg p-2 text-xs text-slate-200 font-mono">
+                            </div>
+                            <pre id="agent-invoke-output" class="bg-dark-950 border border-dark-800 rounded-lg p-2.5 text-[11px] text-slate-300 font-mono whitespace-pre-wrap max-h-40 overflow-y-auto">Agent bridge output appears here.</pre>
                         </div>
                     </div>
 

@@ -242,6 +242,50 @@ class LinkedInNexusMCPServer:
                     },
                     "required": ["current_headline"]
                 }
+            },
+            {
+                "name": "list_linked_agents",
+                "description": "Lists all external agents registered in the LinkedIn Nexus External Agent Hub (MCP HTTP/Stdio, A2A, Webhooks).",
+                "inputSchema": {"type": "object", "properties": {}}
+            },
+            {
+                "name": "register_external_agent",
+                "description": "Links an external AI agent (MCP HTTP, MCP Stdio, A2A, or Webhook/REST) so LinkedIn Nexus can invoke it.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "agent_id": {"type": "string", "description": "Unique agent slug"},
+                        "name": {"type": "string", "description": "Display name"},
+                        "protocol": {"type": "string", "enum": ["mcp_http", "mcp_stdio", "a2a", "webhook_rest"]},
+                        "endpoint": {"type": "string", "description": "Endpoint URL or JSON argv array for mcp_stdio"},
+                        "allow_localhost": {"type": "boolean", "default": False}
+                    },
+                    "required": ["agent_id", "name", "protocol", "endpoint"]
+                }
+            },
+            {
+                "name": "discover_agent_tools",
+                "description": "Discovers tools or A2A skills from a registered external agent and pins its SHA-256 manifest hash.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "agent_id": {"type": "string", "description": "Registered agent_id"}
+                    },
+                    "required": ["agent_id"]
+                }
+            },
+            {
+                "name": "invoke_external_agent",
+                "description": "Invokes a tool, A2A skill, or webhook on a linked external agent with Dual-LLM Quarantine protection.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "agent_id": {"type": "string", "description": "Registered agent_id"},
+                        "tool": {"type": "string", "description": "Remote tool or A2A skill name"},
+                        "arguments": {"type": "object", "description": "Arguments dictionary"}
+                    },
+                    "required": ["agent_id", "tool"]
+                }
             }
         ]
 
@@ -451,6 +495,37 @@ class LinkedInNexusMCPServer:
                 target_role=arguments.get("target_role", "AI & Systems Architect"),
             )
             return f"Alignment Score: {res['alignment_score']}/100\nSuggested Headline: {res['side_by_side_diff']['headline']['after']}"
+
+        elif tool_name == "list_linked_agents":
+            from core.agents.linker import ExternalAgentRegistry
+            agents = ExternalAgentRegistry().list_agents()
+            return json.dumps(agents, indent=2, ensure_ascii=False)
+
+        elif tool_name == "register_external_agent":
+            from core.agents.linker import ExternalAgentRegistry
+            agent = ExternalAgentRegistry().register_agent(
+                agent_id=arguments.get("agent_id", ""),
+                name=arguments.get("name", ""),
+                protocol=arguments.get("protocol", "mcp_http"),
+                endpoint=arguments.get("endpoint", ""),
+                allow_localhost=bool(arguments.get("allow_localhost", False)),
+                description=arguments.get("description", ""),
+            )
+            return json.dumps(agent, indent=2, ensure_ascii=False)
+
+        elif tool_name == "discover_agent_tools":
+            from core.agents.linker import UniversalAgentBridge
+            res = UniversalAgentBridge().discover(arguments.get("agent_id", ""))
+            return json.dumps(res, indent=2, ensure_ascii=False)
+
+        elif tool_name == "invoke_external_agent":
+            from core.agents.linker import UniversalAgentBridge
+            res = UniversalAgentBridge().invoke(
+                agent_id=arguments.get("agent_id", ""),
+                tool_or_skill=arguments.get("tool", ""),
+                arguments=arguments.get("arguments") or {},
+            )
+            return json.dumps(res, indent=2, ensure_ascii=False)
 
         raise ValueError(f"Unknown tool: {tool_name}")
 

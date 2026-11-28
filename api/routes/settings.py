@@ -25,10 +25,23 @@ class SettingsUpdateRequest(BaseModel):
     custom_base_url: Optional[str] = None
     custom_api_key: Optional[str] = None
     custom_model: Optional[str] = None
+    preset_provider: Optional[str] = None
+    preset_api_key: Optional[str] = None
+    preset_model: Optional[str] = None
+    preset_base_url: Optional[str] = None
+    fallback_providers: Optional[str] = None
     execution_mode: Optional[str] = None
     publora_api_key: Optional[str] = None
     linkedin_platform_id: Optional[str] = None
     vision_model: Optional[str] = None
+
+
+class ProviderTestRequest(BaseModel):
+    provider: str
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    model: Optional[str] = None
+
 
 class CookieConnectRequest(BaseModel):
     cookie: str
@@ -98,6 +111,27 @@ def get_settings():
         "publora_configured": bool((os.getenv("PUBLORA_API_KEY") or db_settings.get("PUBLORA_API_KEY")) and (os.getenv("LINKEDIN_PLATFORM_ID") or db_settings.get("LINKEDIN_PLATFORM_ID")))
     }
 
+@router.get("/providers")
+def list_providers():
+    """Returns all 23 supported LLM API providers & OpenAI-compatible presets with configuration state."""
+    return {
+        "active_provider": llm.active_provider_name,
+        "fallback_providers": ",".join(llm.get_fallback_providers()),
+        "providers": llm.list_supported_providers(),
+    }
+
+
+@router.post("/test-provider")
+def test_provider(req: ProviderTestRequest):
+    """Tests connectivity and model listing for any supported LLM provider."""
+    return llm.test_provider_connection(
+        provider_name=req.provider,
+        base_url=req.base_url,
+        api_key=req.api_key,
+        model=req.model,
+    )
+
+
 @router.get("/ollama-models")
 def get_ollama_models(base_url: Optional[str] = None):
     """Probes local Ollama instance live and returns installed models."""
@@ -114,6 +148,7 @@ def get_ollama_models(base_url: Optional[str] = None):
 @router.post("")
 def update_settings(req: SettingsUpdateRequest):
     from core.db.database import get_connection
+    from core.llm.providers.catalog import get_provider_preset
     conn = get_connection()
     cursor = conn.cursor()
 
@@ -121,6 +156,24 @@ def update_settings(req: SettingsUpdateRequest):
     if req.llm_provider:
         os.environ["LLM_PROVIDER"] = req.llm_provider
         updates["LLM_PROVIDER"] = req.llm_provider
+
+    if req.fallback_providers is not None:
+        clean_fb = req.fallback_providers.strip()
+        os.environ["LLM_FALLBACK_PROVIDERS"] = clean_fb
+        updates["LLM_FALLBACK_PROVIDERS"] = clean_fb
+
+    if req.preset_provider:
+        preset = get_provider_preset(req.preset_provider)
+        if preset:
+            if req.preset_api_key:
+                os.environ[preset["api_key_env"]] = req.preset_api_key
+                updates[preset["api_key_env"]] = req.preset_api_key
+            if req.preset_model:
+                os.environ[preset["model_env"]] = req.preset_model
+                updates[preset["model_env"]] = req.preset_model
+            if req.preset_base_url:
+                os.environ[preset["base_url_env"]] = req.preset_base_url
+                updates[preset["base_url_env"]] = req.preset_base_url
 
     if req.openrouter_api_key:
         os.environ["OPENROUTER_API_KEY"] = req.openrouter_api_key

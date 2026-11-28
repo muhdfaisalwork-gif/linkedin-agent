@@ -47,10 +47,15 @@ def is_linkedin_domain(url: str) -> bool:
         return False
 
 
-def validate_external_url(url: str, allow_linkedin: bool = True) -> Tuple[bool, str]:
+def validate_external_url(
+    url: str,
+    allow_linkedin: bool = True,
+    allow_localhost: bool = False,
+) -> Tuple[bool, str]:
     """
     Validates an external URL against SSRF risks.
-    Blocks non-HTTP(S) schemes, loopback, private RFC1918, link-local, and cloud metadata IPs.
+    Blocks non-HTTP(S) schemes, loopback (unless explicitly opted in via allow_localhost=True
+    for local self-hosted agents), private RFC1918 LAN IPs, link-local, and cloud metadata IPs.
     Returns (is_valid, reason_or_normalized_url).
     """
     raw = (url or "").strip()
@@ -72,6 +77,9 @@ def validate_external_url(url: str, allow_linkedin: bool = True) -> Tuple[bool, 
     host = (parsed.hostname or "").lower().strip(".")
     if not host:
         return False, "URL is missing a valid hostname."
+
+    if allow_localhost and host in {"localhost", "127.0.0.1", "::1"}:
+        return True, raw
 
     if host in BLOCKED_HOSTNAMES or any(host.endswith(suf) for suf in BLOCKED_SUFFIXES):
         return False, f"Blocked internal/loopback hostname: '{host}'."

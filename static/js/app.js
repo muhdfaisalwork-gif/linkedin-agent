@@ -897,9 +897,17 @@ function onProviderChanged() {
     // Hide all provider panels
     document.querySelectorAll('.provider-panel').forEach(el => el.classList.add('hidden'));
 
-    // Show active panel
+    // Show active panel (preset providers share the universal preset panel)
     const targetPanel = document.getElementById(`panel-provider-${prov}`);
-    if (targetPanel) targetPanel.classList.remove('hidden');
+    if (targetPanel) {
+        targetPanel.classList.remove('hidden');
+    } else {
+        const presetSelect = document.getElementById('setting-preset-provider');
+        if (presetSelect) {
+            presetSelect.value = prov;
+            onPresetProviderSelected();
+        }
+    }
 
     // Update status badge
     const badge = document.getElementById('provider-status-badge');
@@ -1114,8 +1122,19 @@ async function saveSettings() {
     const geminiKey = document.getElementById('setting-gemini-key')?.value?.trim();
     if (geminiKey) payload.gemini_api_key = geminiKey;
 
-    const customKey = document.getElementById('setting-custom-key')?.value?.trim();
+        const customKey = document.getElementById('setting-custom-key')?.value?.trim();
     if (customKey) payload.custom_api_key = customKey;
+
+    const presetProvider = document.getElementById('setting-preset-provider')?.value;
+    const presetModel = document.getElementById('setting-preset-model')?.value?.trim();
+    const presetUrl = document.getElementById('setting-preset-url')?.value?.trim();
+    const presetKey = document.getElementById('setting-preset-key')?.value?.trim();
+    const fallbackProviders = document.getElementById('setting-fallback-providers')?.value?.trim();
+    if (presetProvider) payload.preset_provider = presetProvider;
+    if (presetModel) payload.preset_model = presetModel;
+    if (presetUrl) payload.preset_base_url = presetUrl;
+    if (presetKey) payload.preset_api_key = presetKey;
+    if (fallbackProviders !== undefined) payload.fallback_providers = fallbackProviders;
 
     try {
         const res = await fetch('/api/settings', {
@@ -1891,6 +1910,179 @@ async function runProfileAlignmentAudit() {
         outEl.textContent = `Profile Relevance Alignment Score: ${data.alignment_score}/100\nSuggested Headline:\n${data.side_by_side_diff?.headline?.after || ''}\n\nMissing Anchors: ${(data.missing_anchors || []).join(', ')}`;
     }
 }
+
+// =========================================================================
+// UNIVERSAL PROVIDER CATALOG & EXTERNAL AGENT HUB
+// =========================================================================
+let _universalProviders = [];
+let _agentLinkPresets = [];
+
+async function loadProviderCatalog() {
+    try {
+        const res = await fetch('/api/settings/providers');
+        const data = await res.json();
+        _universalProviders = data.providers || [];
+        const fbEl = document.getElementById('setting-fallback-providers');
+        if (fbEl && data.fallback_providers !== undefined) {
+            fbEl.value = data.fallback_providers;
+        }
+        onPresetProviderSelected();
+    } catch (e) {
+        console.warn('Could not load provider catalog:', e);
+    }
+}
+
+function onPresetProviderSelected() {
+    const pid = document.getElementById('setting-preset-provider')?.value;
+    const found = _universalProviders.find(p => p.id === pid);
+    if (!found) return;
+    const urlEl = document.getElementById('setting-preset-url');
+    const modEl = document.getElementById('setting-preset-model');
+    const statusEl = document.getElementById('provider-test-status');
+    if (urlEl) urlEl.value = found.current_base_url || found.base_url || '';
+    if (modEl) modEl.value = found.current_model || found.default_model || '';
+    if (statusEl) {
+        statusEl.innerText = found.configured ? `✓ Key/Runtime Configured (${found.api_key_env})` : `⚠️ Set ${found.api_key_env}`;
+        statusEl.className = found.configured ? 'text-[11px] font-mono text-emerald-400' : 'text-[11px] font-mono text-amber-400';
+    }
+}
+
+async function testActiveProvider() {
+    const pid = document.getElementById('setting-preset-provider')?.value || 'openrouter';
+    const base_url = document.getElementById('setting-preset-url')?.value?.trim();
+    const model = document.getElementById('setting-preset-model')?.value?.trim();
+    const api_key = document.getElementById('setting-preset-key')?.value?.trim();
+    const statusEl = document.getElementById('provider-test-status');
+    if (statusEl) statusEl.innerText = 'Testing...';
+    try {
+        const res = await fetch('/api/settings/test-provider', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: pid, base_url, model, api_key: api_key || undefined })
+        });
+        const data = await res.json();
+        if (statusEl) {
+            statusEl.innerText = data.message || (data.ok ? '✓ Connected' : '⚠️ Check Key');
+            statusEl.className = data.ok ? 'text-[11px] font-mono text-emerald-400' : 'text-[11px] font-mono text-amber-400';
+        }
+    } catch (e) {
+        if (statusEl) statusEl.innerText = 'Error: ' + e.message;
+    }
+}
+
+async function loadLinkedAgents() {
+    const listEl = document.getElementById('linked-agents-list');
+    const presetSel = document.getElementById('agent-link-preset');
+    try {
+        const [agentsRes, presetsRes] = await Promise.all([
+            fetch('/api/agents'),
+            fetch('/api/agents/presets')
+        ]);
+        const agentsData = await agentsRes.json();
+        const presetsData = await presetsRes.json();
+        _agentLinkPresets = presetsData.presets || [];
+
+        if (presetSel && _agentLinkPresets.length) {
+            presetSel.innerHTML = '<option value="">Load Directory Preset...</option>' +
+                _agentLinkPresets.map(p => `<option value="${escapeHtml(p.agent_id)}">${escapeHtml(p.name)} (${escapeHtml(p.protocol)})</option>`).join('');
+        }
+
+        const agents = agentsData.agents || [];
+        if (listEl) {
+            listEl.innerHTML = agents.length ? agents.map(a => `
+                <div class="p-2.5 bg-dark-900 border border-dark-700 rounded-xl flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                        <div class="font-semibold text-slate-200">${escapeHtml(a.name)} <span class="text-[10px] font-mono text-emerald-400">[${escapeHtml(a.protocol)}]</span></div>
+                        <div class="text-[10px] font-mono text-slate-400">${escapeHtml(a.endpoint)}</div>
+                    </div>
+                    <div class="flex gap-1.5">
+                        <button type="button" onclick="discoverLinkedAgent('${escapeHtml(a.agent_id)}')" class="px-2 py-1 bg-dark-800 hover:bg-dark-700 text-slate-200 border border-dark-600 rounded text-[10px]">Discover</button>
+                        <button type="button" onclick="invokeLinkedAgent('${escapeHtml(a.agent_id)}')" class="px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px]">Invoke</button>
+                        <button type="button" onclick="deleteLinkedAgent('${escapeHtml(a.agent_id)}')" class="px-2 py-1 bg-rose-600/80 hover:bg-rose-500 text-white rounded text-[10px]">Remove</button>
+                    </div>
+                </div>
+            `).join('') : '<p class="text-slate-500">No external agents linked yet.</p>';
+        }
+    } catch (e) {
+        if (listEl) listEl.innerText = 'Error loading linked agents: ' + e.message;
+    }
+}
+
+function applyAgentLinkPreset() {
+    const pid = document.getElementById('agent-link-preset')?.value;
+    const p = _agentLinkPresets.find(x => x.agent_id === pid);
+    if (!p) return;
+    if (document.getElementById('agent-link-id')) document.getElementById('agent-link-id').value = p.agent_id;
+    if (document.getElementById('agent-link-name')) document.getElementById('agent-link-name').value = p.name;
+    if (document.getElementById('agent-link-protocol')) document.getElementById('agent-link-protocol').value = p.protocol;
+    if (document.getElementById('agent-link-endpoint')) document.getElementById('agent-link-endpoint').value = p.endpoint;
+    if (document.getElementById('agent-link-auth-env')) document.getElementById('agent-link-auth-env').value = p.auth_env_var || '';
+    if (document.getElementById('agent-link-localhost')) document.getElementById('agent-link-localhost').checked = !!p.allow_localhost;
+}
+
+async function registerLinkedAgent() {
+    const outEl = document.getElementById('agent-invoke-output');
+    const payload = {
+        agent_id: document.getElementById('agent-link-id')?.value?.trim(),
+        name: document.getElementById('agent-link-name')?.value?.trim(),
+        protocol: document.getElementById('agent-link-protocol')?.value || 'mcp_http',
+        endpoint: document.getElementById('agent-link-endpoint')?.value?.trim(),
+        auth_env_var: document.getElementById('agent-link-auth-env')?.value?.trim() || '',
+        allow_localhost: !!document.getElementById('agent-link-localhost')?.checked
+    };
+    const res = await fetch('/api/agents/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
+    await loadLinkedAgents();
+}
+
+async function discoverLinkedAgent(agentId) {
+    const outEl = document.getElementById('agent-invoke-output');
+    if (outEl) outEl.textContent = `Discovering ${agentId}...`;
+    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/discover`, { method: 'POST' });
+    const data = await res.json();
+    if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
+    await loadLinkedAgents();
+}
+
+async function invokeLinkedAgent(agentId) {
+    const outEl = document.getElementById('agent-invoke-output');
+    const tool = document.getElementById('agent-invoke-tool')?.value?.trim() || 'audit_repo_seo';
+    let args = {};
+    const rawArgs = document.getElementById('agent-invoke-args')?.value?.trim();
+    if (rawArgs) {
+        try { args = JSON.parse(rawArgs); } catch (e) { args = {}; }
+    }
+    if (outEl) outEl.textContent = `Invoking ${agentId} -> ${tool}...`;
+    const res = await fetch(`/api/agents/${encodeURIComponent(agentId)}/invoke`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tool, arguments: args })
+    });
+    const data = await res.json();
+    if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
+}
+
+async function deleteLinkedAgent(agentId) {
+    await fetch(`/api/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+    await loadLinkedAgents();
+}
+
+function copyA2AAgentCardUrl() {
+    const url = `${window.location.origin}/.well-known/agent.json`;
+    navigator.clipboard?.writeText(url);
+    alert(`Copied A2A Agent Card URL:\n${url}`);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadProviderCatalog();
+    loadLinkedAgents();
+});
+
 
 
 
