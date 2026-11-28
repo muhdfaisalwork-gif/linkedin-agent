@@ -101,6 +101,34 @@ class BrainManager:
 
         return "\n".join(lines)
 
+    def get_context_for_generation(self, topic: str, limit: int = 3) -> str:
+        """
+        Builds a unified grounding context combining Story Bank receipts,
+        Voice Profile constraints, and the most recent Reflexion learning.
+        """
+        receipts = self.get_relevant_receipts(topic, limit=limit)
+        voice = self.get_voice_profile()
+        parts = []
+        if receipts:
+            parts.append(receipts)
+        parts.append(
+            f"## VOICE FINGERPRINT:\n"
+            f"- Tone: {voice.get('tone', '')}\n"
+            f"- Bio: {voice.get('author_bio', '')}\n"
+            f"- Banned phrases: {voice.get('banned_phrases', '')}"
+        )
+        try:
+            conn = get_connection()
+            c = conn.cursor()
+            c.execute("SELECT title, learnings FROM reflections ORDER BY id DESC LIMIT 1")
+            ref = c.fetchone()
+            conn.close()
+            if ref:
+                parts.append(f"## LATEST REFLEXION LESSON ({ref['title']}):\n{ref['learnings'][:400]}")
+        except Exception:
+            pass
+        return "\n\n".join(parts)
+
     # ---- VOICE PROFILE ----
     def get_voice_profile(self) -> Dict[str, Any]:
         conn = get_connection()

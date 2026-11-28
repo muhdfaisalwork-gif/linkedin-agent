@@ -53,6 +53,8 @@ function switchTab(tabId) {
     if (tabId === 'studio') loadSavedDrafts();
     if (tabId === 'brain') { loadStoryBank(); loadVoiceProfile(); loadReflections(); }
     if (tabId === 'settings') loadSettings();
+    if (tabId === 'hitl') loadHitlQueue();
+    if (tabId === 'career') loadMasterCv();
     if (tabId === 'reach') loadScannedFeed();
     if (tabId === 'seo') { loadGitHubSEOAudit(); selectLaunchChannel('hacker_news'); }
 }
@@ -1737,5 +1739,158 @@ async function generateAILaunchCopy() {
         }
     }
 }
+
+// =========================================================================
+// TAB 9: HITL APPROVAL QUEUE & SAFETY GUARDRAILS
+// =========================================================================
+async function loadHitlQueue() {
+    const listEl = document.getElementById('hitl-pending-list');
+    const auditEl = document.getElementById('hitl-audit-list');
+    const badgeEl = document.getElementById('hitl-circuit-badge');
+
+    try {
+        const [pendingRes, auditRes] = await Promise.all([
+            fetch('/api/hitl/pending'),
+            fetch('/api/hitl/audit-log?limit=25')
+        ]);
+        const pendingData = await pendingRes.json();
+        const auditData = await auditRes.json();
+
+        if (badgeEl && pendingData.guardrails) {
+            const isOpen = pendingData.guardrails.circuit_open;
+            badgeEl.innerText = isOpen ? `Circuit: OPEN (${pendingData.guardrails.circuit_reason})` : 'Circuit: CLOSED (Healthy)';
+            badgeEl.className = isOpen
+                ? 'px-3 py-1 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                : 'px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30';
+        }
+
+        if (listEl) {
+            const items = pendingData.items || [];
+            if (!items.length) {
+                listEl.innerHTML = '<p class="text-slate-400">No Tier-3 high-risk actions awaiting approval.</p>';
+            } else {
+                listEl.innerHTML = items.map(item => `
+                    <div class="p-3 bg-dark-900 border border-dark-700 rounded-xl space-y-2">
+                        <div class="flex justify-between text-[11px] text-slate-400">
+                            <span><strong>${escapeHtml(item.action_type)}</strong> -> ${escapeHtml(item.target)}</span>
+                            <span class="font-mono">${escapeHtml(item.intent_id)}</span>
+                        </div>
+                        <pre class="text-[11px] text-slate-200 whitespace-pre-wrap font-mono">${escapeHtml(JSON.stringify(item.payload, null, 2))}</pre>
+                        <div class="flex gap-2">
+                            <button onclick="reviewHitlItem('${escapeHtml(item.intent_id)}', true)" class="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-semibold">Approve</button>
+                            <button onclick="reviewHitlItem('${escapeHtml(item.intent_id)}', false)" class="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[11px] font-semibold">Reject</button>
+                        </div>
+                    </div>
+                `).join('');
+            }
+        }
+
+        if (auditEl) {
+            const entries = auditData.entries || [];
+            auditEl.innerHTML = entries.length
+                ? entries.map(e => `<div class="p-2 bg-dark-900 border border-dark-700/70 rounded-lg font-mono text-[10px]">[${escapeHtml(e.status)}] ${escapeHtml(e.action_type)} | tier=${e.autonomy_tier} | ${escapeHtml(e.details || '')}</div>`).join('')
+                : '<p>No audit records yet.</p>';
+        }
+    } catch (e) {
+        if (listEl) listEl.innerHTML = `<p class="text-rose-400">Failed to load HITL queue: ${escapeHtml(e.message)}</p>`;
+    }
+}
+
+async function reviewHitlItem(intentId, approved) {
+    await fetch('/api/hitl/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ intent_id: intentId, approved: approved })
+    });
+    await loadHitlQueue();
+}
+
+async function toggleCircuitBreaker(trip) {
+    const endpoint = trip ? '/api/hitl/circuit-breaker/trip' : '/api/hitl/circuit-breaker/reset';
+    await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: trip ? JSON.stringify({ reason: 'Manual operator trip from dashboard' }) : undefined
+    });
+    await loadHitlQueue();
+}
+
+// =========================================================================
+// TAB 10: CAREER, ATS POLLER & STRUCTURED CV ENGINE
+// =========================================================================
+async function loadMasterCv() {
+    const outEl = document.getElementById('career-ats-output');
+    if (!outEl) return;
+    try {
+        const res = await fetch('/api/career/cv');
+        const cv = await res.json();
+        outEl.textContent = `Loaded Master CV: ${cv.name} (${(cv.skills || []).length} skills, ${(cv.highlights || []).length} verified highlights)`;
+    } catch (e) {
+        outEl.textContent = 'Could not load Master CV: ' + e.message;
+    }
+}
+
+async function pollAtsJobs() {
+    const listEl = document.getElementById('career-jobs-list');
+    if (listEl) listEl.innerHTML = '<p class="text-slate-400">Polling public ATS boards...</p>';
+    try {
+        const res = await fetch('/api/career/jobs/poll', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: 'sample', remote_only: true })
+        });
+        const data = await res.json();
+        const jobs = data.jobs || [];
+        if (listEl) {
+            listEl.innerHTML = jobs.length
+                ? jobs.map(j => `
+                    <div class="p-3 bg-dark-900 border border-dark-700 rounded-xl space-y-1">
+                        <div class="font-semibold text-slate-100">${escapeHtml(j.title)}</div>
+                        <div class="text-[11px] text-slate-400">${escapeHtml(j.company)} | ${escapeHtml(j.location)} | Skills: ${escapeHtml((j.requirements || []).join(', '))}</div>
+                    </div>
+                `).join('')
+                : '<p class="text-slate-400">No matching ATS jobs found.</p>';
+        }
+    } catch (e) {
+        if (listEl) listEl.innerHTML = `<p class="text-rose-400">Poll error: ${escapeHtml(e.message)}</p>`;
+    }
+}
+
+async function runCvTailoring() {
+    const roleEl = document.getElementById('career-role-title');
+    const descEl = document.getElementById('career-job-desc');
+    const outEl = document.getElementById('career-ats-output');
+    const res = await fetch('/api/career/tailor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            role_title: (roleEl && roleEl.value) || 'Staff AI Systems Engineer',
+            job_description: (descEl && descEl.value) || 'Python FastAPI SQLite AI Agents Distributed Systems'
+        })
+    });
+    const data = await res.json();
+    if (outEl) {
+        outEl.textContent = `Match Score: ${data.match_score}%\nMatched: ${(data.matched_keywords || []).join(', ')}\nMissing: ${(data.missing_keywords || []).join(', ')}\n\n${data.ats_markdown || ''}`;
+    }
+}
+
+async function runProfileAlignmentAudit() {
+    const roleEl = document.getElementById('career-role-title');
+    const outEl = document.getElementById('career-ats-output');
+    const res = await fetch('/api/career/profile-alignment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            current_headline: 'Founder & Software Architect | AI Agents & High-Performance Systems',
+            current_about: 'Building Sultrix Trade OS, Shadow Voice, Shadow Stream, and Enterprise automation.',
+            target_role: (roleEl && roleEl.value) || 'AI & Systems Architect'
+        })
+    });
+    const data = await res.json();
+    if (outEl) {
+        outEl.textContent = `Profile Relevance Alignment Score: ${data.alignment_score}/100\nSuggested Headline:\n${data.side_by_side_diff?.headline?.after || ''}\n\nMissing Anchors: ${(data.missing_anchors || []).join(', ')}`;
+    }
+}
+
 
 

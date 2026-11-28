@@ -86,3 +86,95 @@ Select the top 3 high-leverage skills to pin for maximum search discovery."""
             "audit": audit,
             "raw_output": raw_output
         }
+
+    def audit_profile_alignment(
+        self,
+        current_headline: str,
+        current_about: str,
+        current_skills: Optional[List[str]] = None,
+        target_role: str = "AI & Systems Architect",
+    ) -> Dict[str, Any]:
+        """
+        Implements November 2026 LinkedIn Profile Relevance alignment auditing:
+        Compares current Headline, About, and Skills against recent posts + Story Bank receipts +
+        target role keywords, surfacing drift and side-by-side manual paste diffs.
+        """
+        import re
+        from core.db.database import get_connection
+
+        skills = [s.strip() for s in (current_skills or []) if s.strip()]
+        stories = self.brain.get_story_bank()
+
+        # Fetch last 30 posts to measure topical consistency with profile prompt
+        recent_posts_text = ""
+        try:
+            conn = get_connection()
+            c = conn.cursor()
+            c.execute("SELECT topic, content FROM posts ORDER BY id DESC LIMIT 30")
+            rows = c.fetchall()
+            conn.close()
+            recent_posts_text = " ".join(f"{r['topic'] or ''} {r['content'] or ''}" for r in rows)
+        except Exception:
+            pass
+
+        profile_blob = f"{current_headline} {current_about} {' '.join(skills)}".lower()
+        story_terms = set()
+        for s in stories:
+            for tag in str(s.get("tags", "")).split(","):
+                t = tag.strip().lower()
+                if len(t) > 2:
+                    story_terms.add(t)
+            title_head = str(s.get("title", "")).split()[0].lower() if s.get("title") else ""
+            if len(title_head) > 3:
+                story_terms.add(title_head)
+
+        role_tokens = [w.lower() for w in re.findall(r"[a-zA-Z0-9\-\+]+", target_role) if len(w) > 2]
+        expected_anchors = sorted(story_terms | set(role_tokens))
+
+        matched_anchors = [a for a in expected_anchors if a in profile_blob]
+        missing_anchors = [a for a in expected_anchors if a not in profile_blob]
+
+        headline_len_ok = 40 <= len(current_headline.strip()) <= 220
+        about_hook_ok = len(current_about.strip()) >= 120
+
+        # Topic overlap between recent posts and current profile
+        post_tokens = set(re.findall(r"[a-z]{4,}", recent_posts_text.lower()))
+        profile_tokens = set(re.findall(r"[a-z]{4,}", profile_blob))
+        post_overlap_ratio = (
+            len(post_tokens & profile_tokens) / max(1, min(len(post_tokens), 40))
+            if post_tokens
+            else 0.75
+        )
+
+        anchor_ratio = len(matched_anchors) / max(1, min(len(expected_anchors), 10))
+        alignment_score = int(
+            min(100, round(45 * min(1.0, anchor_ratio) + 35 * min(1.0, post_overlap_ratio) + (10 if headline_len_ok else 0) + (10 if about_hook_ok else 0)))
+        )
+
+        top_ventures = ", ".join(s["title"] for s in stories[:3]) if stories else "Sultrix Trade OS, Shadow Voice"
+        suggested_headline = (
+            f"{target_role} | Built {top_ventures} | Low-Latency AI Agents, Trading & Cloud Systems"
+        )[:220]
+
+        car_bullets = [
+            f"Challenge -> Action -> Result: Built {s['title']} ({s.get('metrics_receipts', 'production deployment')}) [{s.get('url', '')}]"
+            for s in stories[:3]
+        ]
+
+        return {
+            "alignment_score": alignment_score,
+            "target_role": target_role,
+            "headline_length": len(current_headline.strip()),
+            "headline_length_ok": headline_len_ok,
+            "about_hook_ok": about_hook_ok,
+            "matched_anchors": matched_anchors[:15],
+            "missing_anchors": missing_anchors[:10],
+            "car_experience_bullets": car_bullets,
+            "side_by_side_diff": {
+                "headline": {
+                    "before": current_headline,
+                    "after": suggested_headline,
+                },
+                "recommended_skills_to_add": [m for m in missing_anchors[:6]],
+            },
+        }

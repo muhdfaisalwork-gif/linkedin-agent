@@ -1,6 +1,7 @@
 import sys
 import os
 import json
+import hashlib
 import traceback
 from typing import Dict, Any, List, Optional
 
@@ -197,8 +198,66 @@ class LinkedInNexusMCPServer:
                         }
                     }
                 }
+            },
+            {
+                "name": "list_hitl_approvals",
+                "description": "Lists pending Tier-3 high-risk outbound intents paused in the Human-in-the-Loop approval queue.",
+                "inputSchema": {"type": "object", "properties": {}}
+            },
+            {
+                "name": "review_hitl_intent",
+                "description": "Approves or rejects a queued Tier-3 HITL intent by intent_id with SHA-256 verification.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "intent_id": {"type": "string", "description": "Pending HITL intent ID"},
+                        "approved": {"type": "boolean", "description": "True to approve & dispatch, False to reject"},
+                        "edited_text": {"type": "string", "description": "Optional human edit before dispatch"}
+                    },
+                    "required": ["intent_id", "approved"]
+                }
+            },
+            {
+                "name": "tailor_cv_for_job",
+                "description": "Matches Master CV (CRDM) against a job description (CJDM) with Story Bank receipt verification and ATS-safe Markdown output.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "role_title": {"type": "string", "description": "Target role title"},
+                        "job_description": {"type": "string", "description": "Job listing text or requirements"},
+                        "company": {"type": "string", "description": "Target company name"}
+                    },
+                    "required": ["role_title", "job_description"]
+                }
+            },
+            {
+                "name": "audit_profile_alignment",
+                "description": "Audits LinkedIn Headline, About, and Skills against recent posts, Story Bank receipts, and a target role.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "current_headline": {"type": "string", "description": "Current LinkedIn headline"},
+                        "current_about": {"type": "string", "description": "Current LinkedIn About text"},
+                        "target_role": {"type": "string", "description": "Target role or buyer focus"}
+                    },
+                    "required": ["current_headline"]
+                }
             }
         ]
+
+    def get_tool_manifest_hash(self) -> str:
+        """Computes a canonical SHA-256 hash of all MCP tool schemas to detect MCPTox rug-pulls."""
+        canonical = json.dumps(self.get_tool_definitions(), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def verify_tool_manifest(self, expected_hash: Optional[str] = None) -> Dict[str, Any]:
+        current = self.get_tool_manifest_hash()
+        pinned = expected_hash or os.getenv("MCP_MANIFEST_SHA256") or current
+        return {
+            "verified": current == pinned,
+            "current_hash": current,
+            "expected_hash": pinned,
+        }
 
     def execute_tool(self, tool_name: str, arguments: Dict[str, Any]) -> str:
         if tool_name == "draft_linkedin_post":
@@ -342,6 +401,56 @@ class LinkedInNexusMCPServer:
                 for ch, text in packs.items():
                     lines.append(f"#### Channel: {ch.upper()}\n{text}\n\n---\n")
                 return "\n".join(lines)
+
+        elif tool_name == "list_hitl_approvals":
+            from core.guardrails.hitl_queue import HITLQueueManager
+            pending = HITLQueueManager().list_pending()
+            if not pending:
+                return "No Tier-3 intents awaiting human approval."
+            return "\n".join(
+                f"- [{p['intent_id']}] {p['action_type']} -> {p['target']} (sha256={p['payload_sha256'][:12]}...)"
+                for p in pending
+            )
+
+        elif tool_name == "review_hitl_intent":
+            from core.linkedin.dispatcher import LinkedInDispatcher
+            dispatcher = LinkedInDispatcher(browser_agent=self.browser_agent)
+            review_res = dispatcher.hitl_queue.review_intent(
+                intent_id=arguments.get("intent_id", ""),
+                approved=bool(arguments.get("approved", False)),
+                edited_text=arguments.get("edited_text"),
+            )
+            if review_res.get("status") == "approved":
+                out = dispatcher.dispatch_approved_hitl_intent(review_res)
+                return f"Approved & Dispatched: {json.dumps(out['dispatch_result'])}"
+            return f"Review Result: {json.dumps(review_res)}"
+
+        elif tool_name == "tailor_cv_for_job":
+            from core.cv_engine.tailor import CVTailoringEngine
+            cv_eng = CVTailoringEngine()
+            cjdm = cv_eng.parse_job_description(
+                arguments.get("job_description", ""),
+                role_title=arguments.get("role_title", "Software Architect"),
+                company=arguments.get("company", ""),
+            )
+            pkg = cv_eng.tailor_for_job(
+                master_cv=None,
+                job_id="mcp-job",
+                role_title=cjdm["role_title"],
+                job_requirements=cjdm["requirements"],
+                company=cjdm["company"],
+            )
+            return f"Match Score: {pkg.match_score}%\n\n{pkg.ats_markdown}"
+
+        elif tool_name == "audit_profile_alignment":
+            from core.skills.profile_optimizer import ProfileOptimizer
+            opt = ProfileOptimizer(self.llm, self.brain)
+            res = opt.audit_profile_alignment(
+                current_headline=arguments.get("current_headline", ""),
+                current_about=arguments.get("current_about", ""),
+                target_role=arguments.get("target_role", "AI & Systems Architect"),
+            )
+            return f"Alignment Score: {res['alignment_score']}/100\nSuggested Headline: {res['side_by_side_diff']['headline']['after']}"
 
         raise ValueError(f"Unknown tool: {tool_name}")
 

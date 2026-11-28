@@ -204,6 +204,51 @@ class RulesEngine:
         # Calculate Flesch Reading Ease
         flesch = RulesEngine.calculate_flesch(clean_text)
 
+        # Biber-style stylometric & substance checks (Doc 1: sentence variance, nominalization density, Story Bank receipt check)
+        sentences = [s.strip() for s in re.split(r'[.!?]+', clean_text) if s.strip()]
+        sentence_lengths = [len(re.findall(r'\b\w+\b', s)) for s in sentences]
+        if len(sentence_lengths) >= 2:
+            mean_len = sum(sentence_lengths) / len(sentence_lengths)
+            variance = sum((x - mean_len) ** 2 for x in sentence_lengths) / len(sentence_lengths)
+            sentence_length_std = round(math.sqrt(variance), 2)
+        else:
+            sentence_length_std = 0.0
+
+        if len(sentence_lengths) >= 4 and sentence_length_std < 2.0:
+            warnings.append({
+                "rule": "Stylometry Rule: Sentence Length Variance",
+                "issue": f"Mechanical uniform sentence lengths (std={sentence_length_std} < 2.0). Mix short and medium clauses.",
+                "severity": "medium"
+            })
+
+        nominalizations = [
+            w for w in words
+            if len(w) > 6 and w.endswith(("tion", "tions", "ment", "ments", "ness", "ity", "ance", "ence"))
+        ]
+        nominalization_density = round(len(nominalizations) / max(1, word_count), 3)
+        if word_count >= 40 and nominalization_density > 0.08:
+            warnings.append({
+                "rule": "Stylometry Rule: Academic Nominalization Density",
+                "issue": f"High nominalization density ({nominalization_density:.1%}). Replace abstract nouns with concrete verbs.",
+                "severity": "medium"
+            })
+
+        concrete_markers = re.findall(
+            r'(\d+%|\d+\s*ms|\$\d+|\b202\d\b|\b(?:Sultrix|Shadow Stream|Shadow Voice|Raulf|Relyguru|CRM|SQLite|Playwright|Ollama|Rust|Python|FastAPI)\b)',
+            clean_text,
+            re.IGNORECASE,
+        )
+        has_concrete_receipt = len(concrete_markers) > 0
+        if word_count >= 50 and not has_concrete_receipt:
+            warnings.append({
+                "rule": "Substance Filter: Story Bank Receipt Gate",
+                "issue": "Draft lacks concrete numbers, dates, or named built systems; 2026 slop classifier flags abstract posts.",
+                "severity": "medium"
+            })
+
+        # Machine-readable CRITIC feedback items
+        critic_feedback = [v["issue"] for v in violations] + [w["issue"] for w in warnings]
+
         # Compute Quality Score (100 - penalties)
         score = 100 - (len(violations) * 12) - (len(warnings) * 5)
         score = max(0, min(100, score))
@@ -214,6 +259,10 @@ class RulesEngine:
             "word_count": word_count,
             "flesch_score": flesch,
             "em_dash_count": em_dashes,
+            "sentence_length_std": sentence_length_std,
+            "nominalization_density": nominalization_density,
+            "has_concrete_receipt": has_concrete_receipt,
+            "critic_feedback": critic_feedback,
             "banned_words_found": found_buzzwords,
             "violations": violations,
             "warnings": warnings,

@@ -9,7 +9,7 @@ from core.db.database import init_db
 from core.scheduler.agent_runner import AutonomousAgentRunner
 from core.mcp.server import LinkedInNexusMCPServer
 
-from api.routes import posts, profile, brain, comments, inbox, analytics, settings, planner, reach, seo
+from api.routes import posts, profile, brain, comments, inbox, analytics, settings, planner, reach, seo, hitl, career
 
 runner = AutonomousAgentRunner(check_interval_seconds=60)
 mcp_server = LinkedInNexusMCPServer()
@@ -41,10 +41,19 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS setup
+# CORS setup — confine to explicit local origins by default
+_cors_origins = [
+    o.strip()
+    for o in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:8000,http://127.0.0.1:8000,http://localhost:8500,http://127.0.0.1:8500",
+    ).split(",")
+    if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -61,6 +70,8 @@ app.include_router(settings.router)
 app.include_router(planner.router)
 app.include_router(reach.router)
 app.include_router(seo.router)
+app.include_router(hitl.router)
+app.include_router(career.router)
 
 # Model Context Protocol (MCP) HTTP Endpoint
 @app.post("/mcp")

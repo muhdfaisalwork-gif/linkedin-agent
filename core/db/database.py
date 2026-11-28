@@ -1,6 +1,8 @@
 import os
 import sqlite3
 import json
+import threading
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -9,11 +11,37 @@ DB_PATH = os.path.join(DB_DIR, "linkedin_agent.db")
 
 os.makedirs(DB_DIR, exist_ok=True)
 
+# Serialize all write transactions inside this process to prevent SQLITE_BUSY upgrades
+WRITE_LOCK = threading.RLock()
+
+
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute("PRAGMA synchronous = NORMAL;")
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
+
+
+@contextmanager
+def write_transaction():
+    """
+    Single-writer SQLite WAL transaction context manager using BEGIN IMMEDIATE.
+    Prevents concurrent deferred read->write lock upgrade SQLITE_BUSY errors.
+    """
+    with WRITE_LOCK:
+        conn = get_connection()
+        conn.execute("PRAGMA journal_mode = WAL;")
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            yield conn, conn.cursor()
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 def init_db():
     conn = get_connection()
@@ -183,6 +211,90 @@ def init_db():
         )
     ''')
 
+    # Tier-3 Human-in-the-Loop (HITL) Approval Queue with SHA-256 payload locks
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS hitl_approval_queue (
+            intent_id TEXT PRIMARY KEY,
+            action_type TEXT NOT NULL,
+            risk_tier INTEGER NOT NULL DEFAULT 3,
+            target TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            payload_sha256 TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL',
+            traceparent TEXT,
+            reviewer_notes TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            resolved_at TEXT
+        )
+    ''')
+
+    # Append-only Audit Ledger for all autonomy tiers
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS audit_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            intent_id TEXT,
+            action_type TEXT NOT NULL,
+            autonomy_tier INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            payload_sha256 TEXT,
+            traceparent TEXT,
+            details TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    # Tiered Episodic Memory (indexed by importance + lightweight vector embedding)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS episodic_memory (
+            event_id TEXT PRIMARY KEY,
+            event_type TEXT NOT NULL,
+            content TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            importance REAL NOT NULL DEFAULT 0.7,
+            embedding_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    ''')
+
+    # Bi-Temporal Semantic Contact / CRM Graph (valid_at / invalid_at)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS semantic_contacts (
+            contact_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            role_or_headline TEXT,
+            company TEXT,
+            category TEXT DEFAULT 'peer',
+            fit_score REAL DEFAULT 0.5,
+            source_url TEXT,
+            notes TEXT,
+            valid_at TEXT NOT NULL,
+            invalid_at TEXT,
+            updated_at TEXT NOT NULL
+        )
+    ''')
+
+    # Voyager Versioned Skill Library
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS skill_library (
+            skill_name TEXT PRIMARY KEY,
+            version INTEGER NOT NULL DEFAULT 1,
+            workflow_type TEXT NOT NULL,
+            template_body TEXT NOT NULL,
+            success_rate REAL NOT NULL DEFAULT 1.0,
+            usage_count INTEGER DEFAULT 0,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
+    # Canonical Master Resume (CRDM JSON Resume)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS master_cv (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            resume_json TEXT NOT NULL,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+
     conn.commit()
 
     # Pre-seed defaults and user's rich Story Bank & Heuristics
@@ -321,5 +433,62 @@ def seed_initial_data(conn: sqlite3.Connection):
                 'Prioritizing F7 (Money Ledger), F17 (Controlled A/B), and F19 (Evidence Bridge). Injecting real project receipts from Sultrix Trade, Shadow Stream, and Shadow Voice.'
             )
         ''')
+
+    # Seed Voyager Skill Library if empty
+    cursor.execute("SELECT COUNT(*) FROM skill_library")
+    if cursor.fetchone()[0] == 0:
+        initial_skills = [
+            (
+                "number_first_architecture_post",
+                1,
+                "daily_post",
+                "Line 1 states a concrete measured delta or production scar, followed by 2 short paragraphs grounding the tradeoff in Sultrix Trade OS or Shadow Voice, ending with a specific technical question.",
+                0.88,
+                1,
+            ),
+            (
+                "technical_advisory_dm_reply",
+                1,
+                "outreach",
+                "Acknowledge the recipient's concrete technical question in sentence 1, reference one shipped system without sales fluff, and propose a crisp 15-minute scope check.",
+                0.82,
+                1,
+            ),
+        ]
+        cursor.executemany('''
+            INSERT INTO skill_library (skill_name, version, workflow_type, template_body, success_rate, usage_count)
+            VALUES (?, ?, ?, ?, ?, ?)
+        ''', initial_skills)
+
+    # Seed Canonical Master CV (CRDM JSON Resume) if empty
+    cursor.execute("SELECT COUNT(*) FROM master_cv")
+    if cursor.fetchone()[0] == 0:
+        default_cv = {
+            "name": "Muhammad Faisal",
+            "email": "muhd.faisal.work@gmail.com",
+            "headline": "Founder & AI Systems Architect | Sultrix Trade OS, Shadow Voice & Enterprise Automation",
+            "summary": "Systems architect building low-latency trading platforms, sub-500ms conversational voice AI agents, high-concurrency video streaming platforms, and deterministic multi-runtime automation.",
+            "skills": [
+                "Python", "FastAPI", "SQLite", "Playwright", "AI Agents", "LLM Agents",
+                "WebRTC", "Telephony", "OpenRouter", "Ollama", "Distributed Systems",
+                "REST API", "MCP", "GitHub Actions", "PostgreSQL", "Linux", "Docker"
+            ],
+            "highlights": [
+                "Engineered Sultrix Trade OS with real-time order routing, custom trade execution engine, and automated risk controls.",
+                "Architected Shadow Voice conversational AI telephony agent achieving sub-500ms voice-to-voice latency over WebRTC.",
+                "Built Shadow Stream high-concurrency adaptive bitrate video streaming platform and cross-platform app.",
+                "Delivered Enterprise CRM Dashboard and Autonomous SEO Agents for programmatic content engineering and ranking telemetry."
+            ],
+            "receipt_links": {
+                "Sultrix Trade OS": "https://sultrixtrade.com",
+                "Shadow Voice AI Agent": "https://raulfinternational.com",
+                "Shadow Stream Video Platform & App": "https://ssmovietvs.site",
+                "Enterprise CRM Dashboard": "https://crm.rmsol.org/preview"
+            }
+        }
+        cursor.execute(
+            "INSERT INTO master_cv (resume_json) VALUES (?)",
+            (json.dumps(default_cv),)
+        )
 
     conn.commit()

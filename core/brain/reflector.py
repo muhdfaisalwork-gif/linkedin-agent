@@ -1,7 +1,65 @@
+import uuid
 from typing import Dict, Any, List
+from pydantic import BaseModel
 from core.db.database import get_connection
 from core.llm.client import OpenRouterClient
 from core.rules.rules_engine import MASTER_WRITING_SYSTEM_PROMPT
+from core.brain.memory_store import TieredMemoryStore
+
+
+class EvaluationMetrics(BaseModel):
+    workflow: str
+    hypothesis: str
+    impressions_72h: int = 0
+    reply_rate: float = 0.0
+    profile_views: int = 0
+    interview_invites: int = 0
+
+
+class ReflexionEvaluator:
+    """
+    Implements Verbal Reinforcement Learning (Shinn et al., 2023).
+    Evaluates delayed 24h-72h LinkedIn outcomes against the original hypothesis without weight updates.
+    """
+
+    def __init__(self, memory: TieredMemoryStore | None = None):
+        self.memory = memory or TieredMemoryStore()
+
+    def evaluate_and_reflect(self, metrics: EvaluationMetrics) -> str:
+        if metrics.reply_rate < 0.10 and metrics.workflow == "outreach":
+            critique = (
+                f"REFLEXION CRITIQUE [{metrics.workflow}]: Reply rate {metrics.reply_rate:.1%} fell below "
+                f"15% target for hypothesis '{metrics.hypothesis}'. Prune pitch-heavy opening lines; "
+                f"anchor next outreach cycle on a concrete technical bottleneck."
+            )
+        elif metrics.impressions_72h < 1000 and metrics.workflow == "daily_post":
+            critique = (
+                f"REFLEXION CRITIQUE [{metrics.workflow}]: 72h impressions ({metrics.impressions_72h}) "
+                f"underperformed hypothesis '{metrics.hypothesis}'. Lead with architecture tradeoffs "
+                f"or benchmark numbers in line 1."
+            )
+        else:
+            critique = (
+                f"REFLEXION CRITIQUE [{metrics.workflow}]: Strong outcome (reply_rate={metrics.reply_rate:.1%}, "
+                f"views={metrics.profile_views}). Promote pattern '{metrics.hypothesis}' into Skill Library."
+            )
+            self.memory.save_skill(
+                skill_name=f"promoted_{metrics.workflow}",
+                workflow_type=metrics.workflow,
+                template_body=metrics.hypothesis,
+                success_rate=min(0.99, max(0.85, metrics.reply_rate or 0.90)),
+            )
+
+        event_id = f"reflexion-{uuid.uuid4().hex[:10]}"
+        self.memory.log_episode(
+            event_id=event_id,
+            event_type="reflexion_critique",
+            content=critique,
+            metadata=metrics.model_dump(),
+            importance=0.95,
+        )
+        return critique
+
 
 class Reflector:
     """Evaluates post performance history and evolves agent strategy."""

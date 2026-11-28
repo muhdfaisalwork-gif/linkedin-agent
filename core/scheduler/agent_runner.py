@@ -54,10 +54,23 @@ class AutonomousAgentRunner:
         for post in due_posts:
             try:
                 result = self.dispatcher.publish_post(post["content"], post["image_url"])
-                if result.get("status") in ("success", "manual"):
+                st = result.get("status")
+                if st in ("success", "published_dry_run"):
                     cursor.execute('''
                         UPDATE posts
                         SET status = 'published', published_time = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ''', (post["id"],))
+                elif st == "manual":
+                    cursor.execute('''
+                        UPDATE posts
+                        SET status = 'ready_for_manual'
+                        WHERE id = ?
+                    ''', (post["id"],))
+                elif st == "queued_for_hitl":
+                    cursor.execute('''
+                        UPDATE posts
+                        SET status = 'pending_hitl'
                         WHERE id = ?
                     ''', (post["id"],))
                 else:

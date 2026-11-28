@@ -3,6 +3,7 @@ import urllib.request
 import urllib.parse
 from typing import Dict, Any, Optional
 from core.linkedin.browser_agent import LinkedInBrowserAgent
+from core.security.url_guard import validate_external_url, is_linkedin_domain
 
 class ReachReader:
     """
@@ -28,34 +29,42 @@ class ReachReader:
                 "url": url,
                 "message": "A valid URL is required."
             }
-        if not url.startswith("http://") and not url.startswith("https://"):
-            url = f"https://{url}"
 
-        # 1. Try Jina Reader
-        try:
-            jina_url = f"{self.jina_prefix}{url}"
-            req = urllib.request.Request(
-                jina_url,
-                headers={
-                    "User-Agent": "LinkedInNexusAgent/1.0",
-                    "Accept": "text/markdown, text/plain"
-                }
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                content = resp.read().decode("utf-8", errors="ignore")
-                if content and len(content.strip()) > 80 and "Captcha" not in content and "Access Denied" not in content:
-                    lines = [line.strip() for line in content.split("\n") if line.strip()]
-                    title = lines[0].replace("#", "").strip() if lines else "Extracted Article"
-                    return {
-                        "status": "success",
-                        "backend": "jina_reader",
-                        "url": url,
-                        "title": title[:120],
-                        "content": content[:6000],
-                        "summary": content[:400] + "..." if len(content) > 400 else content
+        is_safe, safe_or_err = validate_external_url(url)
+        if not is_safe:
+            return {
+                "status": "error",
+                "url": url,
+                "message": f"URL rejected by SSRF guard: {safe_or_err}"
+            }
+        url = safe_or_err
+
+        # 1. Try Jina Reader (skip login-walled linkedin.com URLs that return HTTP 999 / AuthWall)
+        if not is_linkedin_domain(url):
+            try:
+                jina_url = f"{self.jina_prefix}{url}"
+                req = urllib.request.Request(
+                    jina_url,
+                    headers={
+                        "User-Agent": "LinkedInNexusAgent/1.0",
+                        "Accept": "text/markdown, text/plain"
                     }
-        except Exception:
-            pass
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    content = resp.read().decode("utf-8", errors="ignore")
+                    if content and len(content.strip()) > 80 and "Captcha" not in content and "Access Denied" not in content:
+                        lines = [line.strip() for line in content.split("\n") if line.strip()]
+                        title = lines[0].replace("#", "").strip() if lines else "Extracted Article"
+                        return {
+                            "status": "success",
+                            "backend": "jina_reader",
+                            "url": url,
+                            "title": title[:120],
+                            "content": content[:6000],
+                            "summary": content[:400] + "..." if len(content) > 400 else content
+                        }
+            except Exception:
+                pass
 
         # 2. Fallback to Browser Agent (Headless DOM)
         if self.browser_agent.is_playwright_available():
