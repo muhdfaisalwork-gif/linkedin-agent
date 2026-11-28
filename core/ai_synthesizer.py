@@ -3,12 +3,16 @@ import time
 import requests
 from typing import Dict, Optional, List
 from core.linter import AntiSlopLinter
+from core.llm_client import UniversalSEOLLMClient
+
 
 class AISynthesizer:
     """
-    AI Synthesizer for generating launch copy and pitches using OpenRouter free models.
+    AI Synthesizer for generating launch copy and pitches across OpenRouter and 22+ other
+    LLM API providers (OpenAI, Anthropic, Gemini, Ollama, Groq, DeepSeek, xAI, Mistral,
+    Together, Fireworks, Cerebras, NVIDIA NIM, OmniRoute, LM Studio, vLLM, Custom /v1).
     """
-    
+
     DEFAULT_FALLBACKS = [
         'google/gemma-4-31b-it:free',
         'nvidia/nemotron-3.5-lightning:free',
@@ -18,7 +22,13 @@ class AISynthesizer:
         'inclusionai/ling-3.0-flash-sante:free'
     ]
 
-    def __init__(self, api_key: Optional[str] = None, model: str = 'google/gemma-4-31b-it:free'):
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        provider: Optional[str] = None,
+        base_url: Optional[str] = None,
+    ):
         # Automatically load .env if present
         env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.env')
         if os.path.exists(env_path):
@@ -34,8 +44,28 @@ class AISynthesizer:
             except Exception:
                 pass
 
+        self.provider = (
+            provider
+            or os.environ.get("SEO_LLM_PROVIDER")
+            or os.environ.get("LLM_PROVIDER")
+            or "openrouter"
+        ).strip().lower()
+        self.base_url = base_url
+        self._explicit_api_key = api_key
+        self._explicit_model = model
         self.api_key = api_key or os.environ.get('OPENROUTER_API_KEY')
-        self.model = model
+        self.model = model or ('google/gemma-4-31b-it:free' if self.provider == 'openrouter' else None)
+
+    def _dispatch_llm(self, messages: List[Dict[str, str]], temperature: float = 0.7, max_tokens: int = 2048) -> Dict:
+        if self.provider == "openrouter":
+            return self._call_openrouter(messages, temperature=temperature, max_tokens=max_tokens)
+        client = UniversalSEOLLMClient(
+            provider=self.provider,
+            api_key=self._explicit_api_key,
+            model=self._explicit_model,
+            base_url=self.base_url,
+        )
+        return client.chat_completion(messages, temperature=temperature, max_tokens=max_tokens)
 
     def _call_openrouter(self, messages: List[Dict[str, str]], temperature: float = 0.7, max_tokens: int = 2048) -> Dict:
         if not self.api_key:
@@ -102,7 +132,7 @@ class AISynthesizer:
             "Use plain verbs, concrete facts, and zero hype buzzwords."
         )
         messages = [{"role": "user", "content": prompt}]
-        raw_res = self._call_openrouter(messages)
+        raw_res = self._dispatch_llm(messages)
         if "result" in raw_res and raw_res["result"]:
             linted = AntiSlopLinter.lint_and_clean(raw_res["result"])
             raw_res["result"] = linted["cleaned_text"]
@@ -117,7 +147,7 @@ class AISynthesizer:
             f"Tagline: {tagline}. Focus area: {focus_area}. Avoid hype buzzwords."
         )
         messages = [{"role": "user", "content": prompt}]
-        raw_res = self._call_openrouter(messages)
+        raw_res = self._dispatch_llm(messages)
         if "result" in raw_res and raw_res["result"]:
             linted = AntiSlopLinter.lint_and_clean(raw_res["result"])
             raw_res["result"] = linted["cleaned_text"]

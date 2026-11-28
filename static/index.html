@@ -41,7 +41,11 @@
 <body>
     <div class="header">
         <h1>🔍 <span>GitHub SEO Agent</span> Studio</h1>
-        <span class="status ok" id="apiStatus">● Server Online</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="badge" title="MCP HTTP Endpoint">MCP: /mcp</span>
+            <span class="badge" title="A2A Agent Card">A2A: /.well-known/agent.json</span>
+            <span class="status ok" id="apiStatus">● Server Online</span>
+        </div>
     </div>
 
     <div class="container">
@@ -74,7 +78,34 @@
                 <label style="font-size:12px;display:block;margin-bottom:4px;">Strategic Angle (Optional):</label>
                 <input type="text" id="angleInput" placeholder="e.g. 100% free open-source, privacy-first, local AI" />
 
-                <label style="font-size:12px;display:block;margin-bottom:4px;">AI Free Model (OpenRouter):</label>
+                <label style="font-size:12px;display:block;margin-bottom:4px;">LLM API Provider (23 Supported):</label>
+                <select id="providerSelect" onchange="onProviderChange()">
+                    <option value="openrouter">OpenRouter (Free + Commercial)</option>
+                    <option value="openai">OpenAI (Direct)</option>
+                    <option value="anthropic">Anthropic Claude (Direct)</option>
+                    <option value="gemini">Google Gemini (Direct)</option>
+                    <option value="ollama">Ollama (Local)</option>
+                    <option value="groq">Groq (Fast LPU)</option>
+                    <option value="deepseek">DeepSeek (V3/R1)</option>
+                    <option value="xai">xAI (Grok)</option>
+                    <option value="mistral">Mistral AI</option>
+                    <option value="together">Together AI</option>
+                    <option value="fireworks">Fireworks AI</option>
+                    <option value="cerebras">Cerebras</option>
+                    <option value="nvidia">NVIDIA NIM</option>
+                    <option value="perplexity">Perplexity</option>
+                    <option value="sambanova">SambaNova</option>
+                    <option value="huggingface">HuggingFace Router</option>
+                    <option value="venice">Venice AI</option>
+                    <option value="omniroute">OmniRoute Gateway</option>
+                    <option value="freellmapi">FreeLLMAPI</option>
+                    <option value="lmstudio">LM Studio (Local)</option>
+                    <option value="vllm">vLLM (Local)</option>
+                    <option value="litellm">LiteLLM Proxy</option>
+                    <option value="custom">Custom OpenAI-Compatible (/v1)</option>
+                </select>
+
+                <label style="font-size:12px;display:block;margin-bottom:4px;">Model Engine:</label>
                 <select id="modelSelect">
                     <option value="google/gemma-4-31b-it:free">google/gemma-4-31b-it:free (Recommended)</option>
                     <option value="nvidia/nemotron-3.5-lightning:free">nvidia/nemotron-3.5-lightning:free</option>
@@ -147,10 +178,38 @@
             btn.disabled = false; btn.textContent = 'Run Full SEO Audit';
         }
 
+        let _providerCatalog = [];
+
+        function onProviderChange() {
+            const p = document.getElementById('providerSelect').value;
+            const found = _providerCatalog.find(x => x.id === p);
+            const ms = document.getElementById('modelSelect');
+            if (found && found.default_model) {
+                let opt = Array.from(ms.options).find(o => o.value === found.default_model);
+                if (!opt) {
+                    opt = new Option(`${found.default_model} (${found.id})`, found.default_model);
+                    ms.add(opt, 0);
+                }
+                ms.value = found.default_model;
+            }
+        }
+
+        fetch(`${API}/api/providers`).then(r => r.json()).then(d => {
+            _providerCatalog = d.providers || [];
+            const ps = document.getElementById('providerSelect');
+            if (_providerCatalog.length > 0 && ps) {
+                ps.innerHTML = _providerCatalog.map(p =>
+                    `<option value="${p.id}" ${p.id === d.active_provider ? 'selected' : ''}>${p.label}${p.configured ? ' ✓' : ''}</option>`
+                ).join('');
+                onProviderChange();
+            }
+        }).catch(() => {});
+
         async function runLaunch(useAi) {
             const channel = document.getElementById('channelSelect').value;
             const angle = document.getElementById('angleInput').value.trim();
             const model = document.getElementById('modelSelect').value;
+            const provider = document.getElementById('providerSelect') ? document.getElementById('providerSelect').value : 'openrouter';
 
             if (useAi) {
                 const btn = document.getElementById('aiBtn');
@@ -162,7 +221,8 @@
                         body: JSON.stringify({
                             channel: channel === 'all' ? 'hacker_news' : channel,
                             angle: angle,
-                            model: model
+                            model: model,
+                            provider: provider
                         })
                     });
                     const data = await res.json();

@@ -330,3 +330,65 @@ def test_engine_geo_readiness_and_mcp_manifest_pinning(tmp_path):
     assert server.verify_tool_manifest(digest)["verified"] is True
     assert server.verify_tool_manifest("f" * 64)["verified"] is False
 
+
+def test_universal_llm_providers_and_fallback():
+    from core.llm_client import UniversalSEOLLMClient
+    providers = UniversalSEOLLMClient.list_supported_providers()
+    assert len(providers) >= 23
+
+    # Mocked Groq success
+    with patch("core.llm_client.requests.post") as mock_post:
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"choices": [{"message": {"content": "Fast Groq launch post"}}]}
+        mock_post.return_value = resp
+        client = UniversalSEOLLMClient(provider="groq", api_key="test-groq-key")
+        res = client.chat_completion([{"role": "user", "content": "hi"}])
+        assert res["result"] == "Fast Groq launch post"
+        assert res["provider"] == "groq"
+
+    # Mocked Anthropic Messages API
+    with patch("core.llm_client.requests.post") as mock_post:
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"content": [{"type": "text", "text": "Claude launch pitch"}]}
+        mock_post.return_value = resp
+        synth = AISynthesizer(api_key="sk-ant-test", model="claude-3-5-sonnet-20241022", provider="anthropic")
+        res = synth.synthesize_launch_copy("https://github.com/a/b", "Demo", ["Fast"], "hacker_news")
+        assert res["result"] == "Claude launch pitch"
+
+
+def test_api_providers_http_mcp_and_a2a_endpoints():
+    from api.server import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+
+    prov = client.get("/api/providers")
+    assert prov.status_code == 200
+    assert len(prov.json()["providers"]) >= 23
+
+    mcp_status = client.get("/mcp")
+    assert mcp_status.status_code == 200
+    assert "audit_repo_seo" in mcp_status.json()["tools_available"]
+
+    mcp_list = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert mcp_list.status_code == 200
+    assert any(t["name"] == "audit_repo_seo" for t in mcp_list.json()["result"]["tools"])
+
+    card = client.get("/.well-known/agent.json")
+    assert card.status_code == 200
+    assert card.json()["name"] == "github-seo-agent"
+    assert len(card.json()["manifest_sha256"]) == 64
+
+    a2a = client.post("/a2a", json={
+        "jsonrpc": "2.0",
+        "id": "seo-1",
+        "method": "tasks/send",
+        "params": {"skill": "generate_launch_pack", "arguments": {"channel": "hacker_news"}},
+    })
+    assert a2a.status_code == 200
+    assert a2a.json()["result"]["status"] == "completed"
+    assert "Show HN" in a2a.json()["result"]["output"]
+
+
