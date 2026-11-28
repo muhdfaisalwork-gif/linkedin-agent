@@ -6,6 +6,7 @@ for Claude Desktop, Cursor, and other MCP-compatible hosts.
 import sys
 import json
 import os
+import hashlib
 from typing import Dict, Any, Optional, List
 from core.seo_engine import GitHubSEOAgent
 
@@ -47,6 +48,19 @@ class GitHubSEOMCPServer:
                             "enum": ["all", "hacker_news", "reddit", "twitter_thread", "product_hunt", "release_notes"],
                             "description": "Target channel for launch copy.",
                             "default": "all"
+                        },
+                        "use_ai": {
+                            "type": "boolean",
+                            "description": "Use OpenRouter free models + AntiSlopLinter for AI synthesis.",
+                            "default": False
+                        },
+                        "angle": {
+                            "type": "string",
+                            "description": "Custom strategic angle or hook."
+                        },
+                        "model": {
+                            "type": "string",
+                            "description": "OpenRouter free model ID."
                         }
                     }
                 }
@@ -90,11 +104,24 @@ class GitHubSEOMCPServer:
             }
         ]
 
+    def get_tool_manifest_hash(self) -> str:
+        """Computes a canonical SHA-256 hash of tool definitions for MCPTox schema-pinning defense."""
+        canonical = json.dumps(self.get_tool_definitions(), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def verify_tool_manifest(self, expected_hash: Optional[str] = None) -> Dict[str, Any]:
+        current = self.get_tool_manifest_hash()
+        pinned = expected_hash or os.getenv("MCP_MANIFEST_SHA256") or current
+        return {"verified": current == pinned, "current_hash": current, "expected_hash": pinned}
+
     def execute_tool(self, name: str, arguments: Dict[str, Any]) -> str:
         """Dispatches tool execution and returns result as text."""
         if name == "audit_repo_seo":
             repo_dir = arguments.get("repo_dir", self.repo_dir)
-            agent = GitHubSEOAgent(self.agent.repo_owner, self.agent.repo_name, repo_dir=repo_dir)
+            resolved_dir = os.path.realpath(repo_dir)
+            if not os.path.isdir(resolved_dir):
+                raise ValueError(f"Repository directory does not exist: {repo_dir}")
+            agent = GitHubSEOAgent(self.agent.repo_owner, self.agent.repo_name, repo_dir=resolved_dir)
             audit = agent.audit_repository()
             lines = [
                 f"### GitHub SEO Audit Score: {audit['score']}/100 (Grade: {audit['grade']})\n",
@@ -108,6 +135,21 @@ class GitHubSEOMCPServer:
 
         elif name == "generate_launch_pack":
             channel = arguments.get("channel", "all")
+            use_ai = bool(arguments.get("use_ai", False))
+            if use_ai:
+                from core.ai_synthesizer import AISynthesizer
+                synth = AISynthesizer(model=arguments.get("model") or "google/gemma-4-31b-it:free")
+                info = self.agent.introspect_repository()
+                repo_url = f"https://github.com/{self.agent.repo_owner}/{self.agent.repo_name}"
+                res = synth.synthesize_launch_copy(
+                    repo_url,
+                    info["project_name"],
+                    info.get("features") or ["open-source"],
+                    channel if channel != "all" else "hacker_news",
+                    arguments.get("angle", ""),
+                )
+                if "result" in res and res["result"]:
+                    return f"### AI Launch Pack ({channel}, model={res.get('model_used')}):\n\n{res['result']}"
             packs = self.agent.generate_launch_pack(channel=channel)
             lines = [f"### Launch Pack ({channel}):\n"]
             for ch, text in packs.items():

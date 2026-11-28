@@ -2,6 +2,7 @@ import os
 import time
 import requests
 from typing import Dict, Optional, List
+from core.linter import AntiSlopLinter
 
 class AISynthesizer:
     """
@@ -94,13 +95,32 @@ class AISynthesizer:
         return {"error": last_error}
 
     def synthesize_launch_copy(self, repo_url: str, project_name: str, features: List[str], channel: str, angle: str = '') -> Dict:
-        """Generates launch copy for a specific channel."""
-        prompt = f"Write a launch post for {project_name} on {channel}. URL: {repo_url}. Features: {', '.join(features)}. Angle: {angle}"
+        """Generates launch copy for a specific channel and scrubs AI slop via AntiSlopLinter."""
+        prompt = (
+            f"Write an authentic, technical launch post for {project_name} on {channel}. "
+            f"URL: {repo_url}. Features: {', '.join(features)}. Angle: {angle}. "
+            "Use plain verbs, concrete facts, and zero hype buzzwords."
+        )
         messages = [{"role": "user", "content": prompt}]
-        return self._call_openrouter(messages)
+        raw_res = self._call_openrouter(messages)
+        if "result" in raw_res and raw_res["result"]:
+            linted = AntiSlopLinter.lint_and_clean(raw_res["result"])
+            raw_res["result"] = linted["cleaned_text"]
+            raw_res["lint_score"] = linted["score"]
+            raw_res["lint_violations"] = linted["violations"]
+        return raw_res
 
     def synthesize_readme_pitch(self, project_name: str, tagline: str, focus_area: str) -> Dict:
-        """Generates hero pitch copy for the README."""
-        prompt = f"Write a catchy hero pitch for a GitHub README. Project: {project_name}. Tagline: {tagline}. Focus area: {focus_area}."
+        """Generates hero pitch copy for the README and scrubs AI slop."""
+        prompt = (
+            f"Write a crisp, concrete hero pitch for a GitHub README. Project: {project_name}. "
+            f"Tagline: {tagline}. Focus area: {focus_area}. Avoid hype buzzwords."
+        )
         messages = [{"role": "user", "content": prompt}]
-        return self._call_openrouter(messages)
+        raw_res = self._call_openrouter(messages)
+        if "result" in raw_res and raw_res["result"]:
+            linted = AntiSlopLinter.lint_and_clean(raw_res["result"])
+            raw_res["result"] = linted["cleaned_text"]
+            raw_res["lint_score"] = linted["score"]
+            raw_res["lint_violations"] = linted["violations"]
+        return raw_res

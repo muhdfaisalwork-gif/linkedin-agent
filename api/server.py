@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from typing import Optional, List
 
 from core.seo_engine import GitHubSEOAgent
+from core.memory import SEOMemoryStore
 
 app = FastAPI(
     title="GitHub SEO Agent",
@@ -36,6 +37,15 @@ REPO_OWNER = os.getenv("REPO_OWNER", "owner")
 REPO_NAME = os.getenv("REPO_NAME", "repo")
 
 engine = GitHubSEOAgent(REPO_OWNER, REPO_NAME, repo_dir=REPO_DIR)
+memory_store = SEOMemoryStore()
+
+
+def _confine_repo_path(repo_dir: str, rel_path: str) -> str:
+    root = os.path.realpath(repo_dir or ".")
+    target = os.path.realpath(os.path.join(root, rel_path))
+    if target != root and not target.startswith(root + os.sep):
+        raise ValueError(f"Path traversal rejected: {rel_path}")
+    return target
 
 
 # ─── Pydantic Models ───────────────────────────────────────────────
@@ -70,22 +80,41 @@ def health_check():
 
 @app.get("/api/audit")
 def run_audit():
-    """Runs SEO audit on the configured repository directory."""
+    """Runs SEO audit on the configured repository directory and logs snapshot for drift tracking."""
     try:
-        return engine.audit_repository()
+        audit = engine.audit_repository()
+        drift = memory_store.record_audit_snapshot(
+            f"{engine.repo_owner}/{engine.repo_name}",
+            audit["score"],
+            audit["grade"],
+            audit["checklist"],
+        )
+        audit["score_delta"] = drift["delta"]
+        return audit
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@app.get("/api/audit/history")
+def get_audit_history(limit: int = 20):
+    """Returns historical SEO audit scores for drift monitoring."""
+    return {"history": memory_store.get_audit_history(limit=limit)}
+
+
 @app.post("/api/readme")
 def generate_readme(req: ReadmeRequest):
-    """Generates an SEO-optimized README template."""
+    """Generates an SEO-optimized README template with backup + path confinement."""
     try:
         features = req.features or ["Feature 1"]
         tech = req.tech_stack or ["Python"]
         content = engine.generate_optimized_readme(req.project_name, req.tagline, features, tech)
         applied = False
         if req.apply:
-            readme_path = os.path.join(engine.repo_dir or ".", "README.md")
+            readme_path = _confine_repo_path(engine.repo_dir or ".", "README.md")
+            if os.path.exists(readme_path):
+                backup_path = _confine_repo_path(engine.repo_dir or ".", "README.md.backup")
+                with open(readme_path, "r", encoding="utf-8") as orig, open(backup_path, "w", encoding="utf-8") as bak:
+                    bak.write(orig.read())
             with open(readme_path, "w", encoding="utf-8") as f:
                 f.write(content)
             applied = True
@@ -138,13 +167,13 @@ def ai_synthesized_launch(req: AILaunchRequest):
 
 @app.post("/api/community")
 def install_community(req: CommunityRequest):
-    """Generates GitHub Community Standards files."""
+    """Generates GitHub Community Standards files with path confinement."""
     try:
         files = engine.generate_community_health_files()
         if req.apply and engine.repo_dir:
             written = []
             for rel_path, content in files.items():
-                full_path = os.path.join(engine.repo_dir, rel_path)
+                full_path = _confine_repo_path(engine.repo_dir, rel_path)
                 os.makedirs(os.path.dirname(full_path), exist_ok=True)
                 with open(full_path, "w", encoding="utf-8") as f:
                     f.write(content)

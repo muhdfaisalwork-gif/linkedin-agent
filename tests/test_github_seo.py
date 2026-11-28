@@ -283,3 +283,50 @@ def test_engine_keyword_coverage_tracking(tmp_path):
     assert "keywords_missing" in audit
     assert "open-source" in audit["keywords_found"]
     assert "python" in audit["keywords_found"]
+
+
+def test_anti_slop_linter_cleans_buzzwords():
+    from core.linter import AntiSlopLinter
+    noisy = "We delve into a game-changer paradigm shift to utilize seamless telemetry."
+    res = AntiSlopLinter.lint_and_clean(noisy)
+    assert res["passed"] is False
+    assert len(res["violations"]) >= 2
+    assert "delve" not in res["cleaned_text"].lower()
+    assert "use" in res["cleaned_text"].lower()
+
+
+def test_seo_memory_store_and_history_endpoint(tmp_path):
+    from core.memory import SEOMemoryStore
+    from api.server import app
+    from fastapi.testclient import TestClient
+
+    mem = SEOMemoryStore(db_path=str(tmp_path / "seo_mem.db"))
+    snap1 = mem.record_audit_snapshot("owner/repo", 68, "C", ["README exists"])
+    snap2 = mem.record_audit_snapshot("owner/repo", 82, "B", ["README exists", "LICENSE exists"])
+    assert snap1["delta"] == 0
+    assert snap2["delta"] == 14
+    history = mem.get_audit_history("owner/repo", limit=5)
+    assert len(history) == 2
+
+    client = TestClient(app)
+    res = client.get("/api/audit/history")
+    assert res.status_code == 200
+    assert "history" in res.json()
+
+
+def test_engine_geo_readiness_and_mcp_manifest_pinning(tmp_path):
+    (tmp_path / "README.md").write_text(
+        "# Demo Tool\n\nFast CLI architecture.\n\n## Install\n```bash\npip install demo\n```\n"
+    )
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'demo'\nversion = '0.1.0'\n")
+    engine = GitHubSEOAgent("owner", "demo", repo_dir=str(tmp_path))
+    audit = engine.audit_repository()
+    assert "geo_readiness" in audit
+    assert isinstance(audit["geo_readiness"], dict)
+
+    server = GitHubSEOMCPServer()
+    digest = server.get_tool_manifest_hash()
+    assert len(digest) == 64
+    assert server.verify_tool_manifest(digest)["verified"] is True
+    assert server.verify_tool_manifest("f" * 64)["verified"] is False
+
